@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Ambient Weather MCP Server — read-only access to Ambient Weather station data."""
 
+import asyncio
 import os
 import time
 from typing import Optional
@@ -76,29 +77,47 @@ async def get_latest_observation(mac: str) -> Optional[dict]:
 
 
 @mcp.tool()
-async def get_historical_data(mac: str, limit: int = 288) -> list[dict]:
+async def get_historical_data(mac: str, days: int = 1) -> list[dict]:
     """
     Get recent historical observations for a single weather station.
 
-    Returns records newest-first. The API caps `limit` at 288 records per call
-    (~24 hours at 5-minute reporting intervals).
+    Returns records newest-first. Each day of history is one upstream API call
+    (the Ambient Weather API caps a single call at 288 records, ~24 hours at
+    5-minute reporting intervals); calls are paginated internally with a 1.1s
+    delay between them to respect the 1 req/sec rate limit.
 
     Args:
         mac: The station's MAC address (from get_devices()).
-        limit: Number of records to return (max 288).
+        days: Number of days of history to fetch (default 1, max 30). A 7-day
+            request takes ~8 seconds (7 paginated calls).
 
-    Returns a list of observation records.
+    Returns a list of observation records, newest-first.
     """
-    capped = min(max(int(limit), 1), 288)
-    key = f"history:{mac}:{capped}"
+    capped_days = min(max(int(days), 1), 30)
+    key = f"history:{mac}:days={capped_days}"
     cached = _cache_get(key)
     if cached is not None:
         return cached
     from ambient_client import AmbientClient
-    end_date_ms = int(time.time() * 1000)
-    result = await AmbientClient().get_device_data(mac, limit=capped, end_date_ms=end_date_ms)
-    _cache_set(key, result)
-    return result
+    client = AmbientClient()
+    records: list[dict] = []
+    seen: set[int] = set()
+    end_ms = int(time.time() * 1000)
+    for page in range(capped_days):
+        if page > 0:
+            await asyncio.sleep(1.1)
+        batch = await client.get_device_data(mac, limit=288, end_date_ms=end_ms)
+        if not batch:
+            break
+        for r in batch:
+            ts = r.get("dateutc")
+            if ts is not None and ts not in seen:
+                seen.add(ts)
+                records.append(r)
+        end_ms = min(r["dateutc"] for r in batch) - 1
+    records.sort(key=lambda r: r["dateutc"], reverse=True)
+    _cache_set(key, records)
+    return records
 
 
 @mcp.tool()

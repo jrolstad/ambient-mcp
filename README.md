@@ -10,7 +10,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that w
 |------|-------------|
 | `get_devices` | List all stations on the account with metadata and the latest observation (`lastData`) |
 | `get_latest_observation` | Most recent reading for a single station — served from the devices cache, no extra API call |
-| `get_historical_data` | Recent observations for a single station (up to 288 records, newest-first) |
+| `get_historical_data` | Recent observations for a single station, paginated by `days` (default 1, max 30; newest-first) |
 | `reset_cache` | Clear the in-process cache |
 
 ## Configuration
